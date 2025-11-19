@@ -2,6 +2,7 @@ import os
 import re
 import json
 import hashlib
+import argparse
 from pathlib import Path
 from typing import Dict, List, Optional
 import fitz  # PyMuPDF
@@ -103,7 +104,10 @@ class ITQuizParser:
             question_block = match.group(2)
             
             # Extract answer
-            answer_pattern = r'Պատ(?:ասխան)?[՝:]?\s*(.+?)(?=Մեկն|Աղբյուր|Հարց|\Z)'
+            # Pattern ensures "Պատասխան" or "Պատ" is a standalone marker, not part of a word
+            # Negative lookahead ensures it's NOT followed by a letter (Armenian or Latin)
+            # Then requires punctuation or whitespace before capturing the answer
+            answer_pattern = r'Պատ(?:ասխան)?(?![Ա-Ֆա-ֆa-zA-Z])(?:[՝:։\.]|\s+)(.+?)(?=Մեկն|Աղբյուր|Հարց|\Z)'
             answer_match = re.search(answer_pattern, question_block, re.DOTALL)
             
             if answer_match:
@@ -112,8 +116,9 @@ class ITQuizParser:
                 answer_text = answer_match.group(1).strip()
                 
                 # Extract explanation (if exists)
+                # Pattern ensures "Մեկնաբանություն" or "Մեկն" is a standalone marker, not part of a word
                 explanation = ""
-                explanation_pattern = r'Մեկն(?:աբանություն)?[՝:]?\s*(.+?)(?=Աղբյուր|Հարց|\Z)'
+                explanation_pattern = r'Մեկն(?:աբանություն)?(?![Ա-Ֆա-ֆa-zA-Z])(?:[՝:։\.]|\s+)(.+?)(?=Աղբյուր|Հարց|\Z)'
                 explanation_match = re.search(explanation_pattern, question_block, re.DOTALL)
                 
                 if explanation_match:
@@ -314,15 +319,94 @@ class ITQuizParser:
 
 def main():
     """Main function to demonstrate usage"""
+    # Set up command-line arguments
+    arg_parser = argparse.ArgumentParser(
+        description='Parse IT Quiz PDF files and generate question cache',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Parse PDFs from default uploads/ directory
+  python parser.py
+  
+  # Parse PDFs from a specific directory
+  python parser.py --directory /path/to/pdfs
+  
+  # Parse a single PDF file
+  python parser.py --file path/to/file.pdf
+        """
+    )
+    arg_parser.add_argument(
+        '-d', '--directory',
+        type=str,
+        default='uploads',
+        help='Directory containing PDF files to parse (default: uploads/)'
+    )
+    arg_parser.add_argument(
+        '-f', '--file',
+        type=str,
+        help='Parse a single PDF file instead of a directory'
+    )
+    arg_parser.add_argument(
+        '-c', '--cache',
+        type=str,
+        default='questions_cache.json',
+        help='Cache file path (default: questions_cache.json)'
+    )
+    arg_parser.add_argument(
+        '-o', '--output',
+        type=str,
+        default='quiz_questions.json',
+        help='Output file for quiz app (default: quiz_questions.json)'
+    )
+    
+    args = arg_parser.parse_args()
+    
     # Initialize parser
-    parser = ITQuizParser(cache_file="questions_cache.json")
+    parser = ITQuizParser(cache_file=args.cache)
     
-    # Parse PDFs from uploads directory
-    uploads_dir = "/mnt/user-data/uploads"
-    
-    if os.path.exists(uploads_dir):
+    # Parse single file or directory
+    if args.file:
+        # Parse single file
+        if not os.path.exists(args.file):
+            print(f"Error: File not found: {args.file}")
+            return None
+        
         print("Starting PDF parsing...")
         print("=" * 60)
+        
+        result = parser.parse_pdf(args.file)
+        
+        if result:
+            # Save cache
+            parser._save_cache()
+            
+            # Export for quiz app
+            parser.export_for_quiz_app(args.output)
+            
+            print("\n" + "=" * 60)
+            print("STATISTICS")
+            print("=" * 60)
+            print(f"File: {result['filename']}")
+            print(f"Total questions: {result['total_questions']}")
+            print("=" * 60)
+            print("✓ Parsing complete!")
+            print("=" * 60)
+        
+        return result
+    else:
+        # Parse directory
+        uploads_dir = args.directory
+        
+        if not os.path.exists(uploads_dir):
+            print(f"Error: Directory not found: {uploads_dir}")
+            print(f"\nPlease create the directory or specify a different path:")
+            print(f"  mkdir -p {uploads_dir}")
+            print(f"  # Or use: python parser.py --directory /path/to/pdfs")
+            return None
+        
+        print("Starting PDF parsing...")
+        print("=" * 60)
+        print(f"Scanning directory: {os.path.abspath(uploads_dir)}")
         
         # Parse all PDFs
         cache = parser.parse_directory(uploads_dir)
@@ -338,24 +422,22 @@ def main():
         print(f"Questions with explanations: {stats['questions_with_explanations']}")
         print(f"Questions with image markers: {stats['questions_with_images']}")
         
-        print("\nPer-file breakdown:")
-        for filepath, file_stats in stats['files'].items():
-            print(f"\n  {filepath}:")
-            print(f"    - Total questions: {file_stats['total']}")
-            print(f"    - With explanations: {file_stats['with_explanation']}")
-            print(f"    - With images: {file_stats['with_images']}")
+        if stats['files']:
+            print("\nPer-file breakdown:")
+            for filepath, file_stats in stats['files'].items():
+                print(f"\n  {filepath}:")
+                print(f"    - Total questions: {file_stats['total']}")
+                print(f"    - With explanations: {file_stats['with_explanation']}")
+                print(f"    - With images: {file_stats['with_images']}")
         
         # Export for quiz app
-        parser.export_for_quiz_app("quiz_questions.json")
+        parser.export_for_quiz_app(args.output)
         
         print("\n" + "=" * 60)
         print("✓ Parsing complete!")
         print("=" * 60)
         
         return cache
-    else:
-        print(f"Error: Directory {uploads_dir} not found")
-        return None
 
 
 if __name__ == "__main__":

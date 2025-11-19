@@ -26,9 +26,9 @@ ENV/
 .DS_Store
 Thumbs.db
 
-# Generated files
-questions_cache.json
-quiz_questions.json
+# Generated files (commented out - these are now tracked)
+# questions_cache.json
+# quiz_questions.json
 
 # Logs
 *.log

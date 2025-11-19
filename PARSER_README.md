@@ -16,18 +16,72 @@ The `parser.py` module extracts questions, answers, and explanations from IT Int
 
 ## Usage
 
-### Basic Usage
+### Prerequisites
+
+**Important:** You must activate the virtual environment before running the parser:
 
 ```bash
+# Activate virtual environment
+source venv/bin/activate  # Mac/Linux
+# OR
+venv\Scripts\activate     # Windows
+
+# If dependencies aren't installed yet:
+pip install -r requirements.txt
+```
+
+### Basic Usage
+
+**Option 1: Using the helper script (recommended - automatically activates venv):**
+```bash
+./parse.sh
+```
+
+**Option 2: Manual activation:**
+```bash
+source venv/bin/activate  # Activate venv first
 python parser.py
 ```
 
 This will:
-1. Scan `/mnt/user-data/uploads/` for PDF files
+1. Scan `uploads/` directory (in the project root) for PDF files
 2. Parse each PDF (or use cache if unchanged)
 3. Generate `questions_cache.json`
 4. Export `quiz_questions.json` for the quiz app
 5. Display statistics
+
+**To add new files:**
+1. Place PDF files in the `uploads/` directory
+2. Run `./parse.sh` (or `python parser.py` with venv activated)
+
+### Command-Line Options
+
+**Using the helper script:**
+```bash
+# Parse PDFs from default uploads/ directory
+./parse.sh
+
+# Parse PDFs from a specific directory
+./parse.sh --directory /path/to/pdfs
+./parse.sh -d /path/to/pdfs
+
+# Parse a single PDF file
+./parse.sh --file path/to/file.pdf
+./parse.sh -f path/to/file.pdf
+
+# Specify custom cache and output files
+./parse.sh --cache my_cache.json --output my_questions.json
+./parse.sh -c my_cache.json -o my_questions.json
+
+# Show help
+./parse.sh --help
+```
+
+**Or manually (with venv activated):**
+```bash
+source venv/bin/activate  # Activate venv first
+python parser.py [options]
+```
 
 ### Programmatic Usage
 
@@ -265,11 +319,14 @@ it_quiz_app/
 ├── parser.py              # Main parser module
 ├── questions_cache.json   # Generated cache
 ├── quiz_questions.json    # Exported for quiz app
-└── uploads/              # PDF files to parse
+└── uploads/              # PDF files to parse (default directory)
+    ├── README.md         # Instructions for adding files
     ├── file1.pdf
     ├── file2.pdf
     └── file3.pdf
 ```
+
+**Note:** The `uploads/` directory is created automatically. Simply place your PDF files there and run the parser.
 
 ## Testing
 
