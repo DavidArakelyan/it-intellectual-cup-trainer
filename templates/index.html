@@ -377,6 +377,10 @@
                 Բեռնվում է հարցը...
             </div>
 
+            <div id="questionImages" class="question-images">
+                <!-- Images will be inserted here -->
+            </div>
+
             <div id="loadingIndicator" class="loading-indicator">
                 <div class="loading-text">
                     Գնահատվում է ձեր պատասխանը
@@ -496,6 +500,28 @@
                 
                 currentQuestion = data;
                 document.getElementById('questionBox').textContent = data.question;
+                
+                // Display images if available
+                const imagesContainer = document.getElementById('questionImages');
+                imagesContainer.innerHTML = '';
+                if (data.images && data.images.length > 0) {
+                    if (data.images.length > 1) {
+                        imagesContainer.classList.add('multiple-images');
+                    } else {
+                        imagesContainer.classList.remove('multiple-images');
+                    }
+                    data.images.forEach(imagePath => {
+                        const img = document.createElement('img');
+                        img.src = '/static/' + imagePath;
+                        img.alt = 'Question image';
+                        img.onerror = function() {
+                            console.error('Failed to load image:', imagePath);
+                            this.style.display = 'none';
+                        };
+                        imagesContainer.appendChild(img);
+                    });
+                }
+                
                 document.getElementById('answerInput').value = '';
                 document.getElementById('answerInput').disabled = true; // Disabled during reading phase
                 document.getElementById('resultBox').style.display = 'none';

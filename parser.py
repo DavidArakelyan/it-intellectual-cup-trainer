@@ -10,9 +10,11 @@ import fitz  # PyMuPDF
 class ITQuizParser:
     """Parser for IT Intellectual Cup questionnaire PDFs"""
     
-    def __init__(self, cache_file: str = "questions_cache.json"):
+    def __init__(self, cache_file: str = "questions_cache.json", images_dir: str = "static/images"):
         self.cache_file = cache_file
+        self.images_dir = images_dir
         self.cache = self._load_cache()
+        self._ensure_images_dir()
     
     def _load_cache(self) -> Dict:
         """Load existing cache from file"""
@@ -33,6 +35,12 @@ class ITQuizParser:
             print(f"Cache saved to {self.cache_file}")
         except Exception as e:
             print(f"Error saving cache: {e}")
+    
+    def _ensure_images_dir(self):
+        """Ensure images directory exists"""
+        if not os.path.exists(self.images_dir):
+            os.makedirs(self.images_dir)
+            print(f"Created images directory: {self.images_dir}")
     
     def _calculate_file_hash(self, filepath: str) -> str:
         """Calculate SHA256 hash of file"""
@@ -64,6 +72,68 @@ class ITQuizParser:
         except Exception as e:
             print(f"Error extracting text from {filepath}: {e}")
             return ""
+    
+    def _extract_images_from_pdf(self, filepath: str) -> Dict[int, List[str]]:
+        """Extract images from PDF and save them. Returns dict mapping page numbers to image paths."""
+        images_by_page = {}
+        
+        try:
+            doc = fitz.open(filepath)
+            # Create subdirectory for this PDF's images
+            pdf_name = Path(filepath).stem
+            pdf_images_dir = os.path.join(self.images_dir, pdf_name)
+            
+            if not os.path.exists(pdf_images_dir):
+                os.makedirs(pdf_images_dir)
+            
+            total_images = 0
+            
+            for page_num in range(len(doc)):
+                page = doc[page_num]
+                images_on_page = []
+                
+                # Get list of images on this page
+                image_list = page.get_images(full=True)
+                
+                for img_index, img_info in enumerate(image_list):
+                    try:
+                        xref = img_info[0]  # Image xref
+                        
+                        # Extract the image
+                        base_image = doc.extract_image(xref)
+                        image_bytes = base_image["image"]
+                        image_ext = base_image["ext"]
+                        
+                        # Generate filename
+                        image_filename = f"page_{page_num + 1}_img_{img_index + 1}.{image_ext}"
+                        image_path = os.path.join(pdf_images_dir, image_filename)
+                        
+                        # Save image
+                        with open(image_path, "wb") as img_file:
+                            img_file.write(image_bytes)
+                        
+                        # Store relative path for web serving
+                        relative_path = f"images/{pdf_name}/{image_filename}"
+                        images_on_page.append(relative_path)
+                        total_images += 1
+                        
+                    except Exception as e:
+                        print(f"  Warning: Could not extract image {img_index + 1} from page {page_num + 1}: {e}")
+                        continue
+                
+                if images_on_page:
+                    images_by_page[page_num] = images_on_page
+            
+            doc.close()
+            
+            if total_images > 0:
+                print(f"  Extracted {total_images} images from {Path(filepath).name}")
+            
+            return images_by_page
+            
+        except Exception as e:
+            print(f"Error extracting images from {filepath}: {e}")
+            return {}
     
     def _detect_image_markers(self, text: str) -> bool:
         """Detect if question references an image/diagram"""
@@ -146,6 +216,49 @@ class ITQuizParser:
         
         return questions
     
+    def _link_images_to_questions(self, filepath: str, questions: List[Dict], images_by_page: Dict[int, List[str]]) -> List[Dict]:
+        """Link extracted images to questions based on page numbers"""
+        if not images_by_page:
+            return questions
+        
+        try:
+            doc = fitz.open(filepath)
+            
+            for question in questions:
+                # Find which page this question is on by searching for the question text
+                question_text_snippet = question['question'][:50]  # First 50 chars
+                question_images = []
+                
+                for page_num in range(len(doc)):
+                    page = doc[page_num]
+                    page_text = page.get_text()
+                    
+                    # Check if this page contains this question
+                    if f"Հարց {question['question_number']}" in page_text:
+                        # Add images from this page to the question
+                        if page_num in images_by_page:
+                            question_images.extend(images_by_page[page_num])
+                        
+                        # Also check next page (question might span pages)
+                        if page_num + 1 < len(doc) and (page_num + 1) in images_by_page:
+                            # Check if question continues on next page
+                            next_page_text = doc[page_num + 1].get_text()
+                            if f"Հարց {question['question_number'] + 1}" not in next_page_text[:500]:
+                                # Question likely continues, add next page images too
+                                question_images.extend(images_by_page[page_num + 1])
+                        
+                        break
+                
+                # Update question with images
+                question['images'] = question_images
+            
+            doc.close()
+            
+        except Exception as e:
+            print(f"  Warning: Could not link images to questions: {e}")
+        
+        return questions
+    
     def _handle_duplet_questions(self, questions: List[Dict]) -> List[Dict]:
         """Handle special duplet questions that have multiple parts"""
         processed = []
@@ -194,8 +307,14 @@ class ITQuizParser:
             print(f"✗ No text extracted from {filepath}")
             return None
         
+        # Extract images from PDF
+        images_by_page = self._extract_images_from_pdf(filepath)
+        
         # Parse questions
         questions = self._parse_questions(text)
+        
+        # Link images to questions based on page proximity
+        questions = self._link_images_to_questions(filepath, questions, images_by_page)
         
         # Handle special question types
         questions = self._handle_duplet_questions(questions)

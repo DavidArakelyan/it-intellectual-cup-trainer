@@ -12,7 +12,7 @@ from llm_providers import get_llm_provider, LLMProvider
 # Load environment variables from .env file
 load_dotenv()
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder='static', static_url_path='/static')
 app.secret_key = os.urandom(24)
 
 # Global cache of all questions (read-only, shared across sessions)
@@ -198,6 +198,8 @@ def get_question():
     
     return jsonify({
         'question': question['question'],
+        'images': question.get('images', []),
+        'has_image_marker': question.get('has_image_marker', False),
         'id': question_id
     })
 
@@ -325,4 +327,4 @@ if __name__ == '__main__':
     print("  Each user session has isolated state")
     print("="*60 + "\n")
     
-    app.run(debug=True, host='0.0.0.0', port=5003)
+    app.run(debug=True, host='0.0.0.0', port=5005)
