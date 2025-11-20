@@ -120,7 +120,14 @@
             font-size: 2em;
             font-weight: bold;
             color: #667eea;
+            margin-bottom: 5px;
+        }
+
+        .timer-label {
+            text-align: center;
+            color: #666;
             margin-bottom: 20px;
+            font-size: 1.1em;
         }
 
         .question-box {
@@ -293,7 +300,8 @@
             <h2>Բարի գալուստ!</h2>
             <p>
                 Այս վարժանքը ձեզ կօգնի պատրաստվել IT Intellectual Cup մրցաշարին։<br>
-                Յուրաքանչյուր հարցի համար կունենաք 60 վայրկյան պատասխանելու համար։<br>
+                Յուրաքանչյուր հարցի համար կունենաք 10 վայրկյան հարցը կարդալու,<br>
+                ապա 60 վայրկյան պատասխանելու համար։<br>
                 Ձեր պատասխանները կգնահատվեն արհեստական բանականության կողմից։
             </p>
             <button class="btn" onclick="startQuiz()">Սկսել վարժանքը</button>
@@ -304,7 +312,10 @@
             <div class="timer-bar">
                 <div id="timerProgress" class="timer-progress" style="width: 100%;"></div>
             </div>
-            <div id="timerText" class="timer-text">60</div>
+            <div id="timerText" class="timer-text">10</div>
+            <div id="timerLabel" class="timer-label" style="text-align: center; color: #666; margin-bottom: 20px; font-size: 1.1em;">
+                Կարդալու ժամանակ
+            </div>
             
             <div id="questionBox" class="question-box fade-in">
                 Բեռնվում է հարցը...
@@ -380,9 +391,12 @@
 
     <script>
         let timer;
-        let timeLeft = 60;
+        let timeLeft = 10; // Start with 10 seconds reading time
+        let isReadingPhase = true;
         let currentQuestion = null;
         let questionStartTime = 0;
+        const READING_TIME = 10;
+        const ANSWER_TIME = 60;
 
         function showScreen(screenId) {
             document.getElementById('startScreen').style.display = 'none';
@@ -405,7 +419,7 @@
                 currentQuestion = data;
                 document.getElementById('questionBox').textContent = data.question;
                 document.getElementById('answerInput').value = '';
-                document.getElementById('answerInput').disabled = false;
+                document.getElementById('answerInput').disabled = true; // Disabled during reading phase
                 document.getElementById('resultBox').style.display = 'none';
                 document.getElementById('submitBtn').classList.remove('hidden');
                 document.getElementById('nextBtn').classList.add('hidden');
@@ -420,7 +434,8 @@
         }
 
         function startTimer() {
-            timeLeft = 60;
+            isReadingPhase = true;
+            timeLeft = READING_TIME;
             updateTimerDisplay();
             
             timer = setInterval(() => {
@@ -428,29 +443,59 @@
                 updateTimerDisplay();
                 
                 if (timeLeft <= 0) {
-                    clearInterval(timer);
-                    submitAnswer();
+                    if (isReadingPhase) {
+                        // Reading phase ended, start answer phase
+                        isReadingPhase = false;
+                        timeLeft = ANSWER_TIME;
+                        document.getElementById('answerInput').disabled = false;
+                        document.getElementById('answerInput').focus();
+                        updateTimerDisplay();
+                    } else {
+                        // Answer phase ended, auto-submit
+                        clearInterval(timer);
+                        autoSubmitAnswer();
+                    }
                 }
             }, 1000);
         }
 
         function resetTimer() {
             clearInterval(timer);
-            timeLeft = 60;
+            isReadingPhase = true;
+            timeLeft = READING_TIME;
             updateTimerDisplay();
         }
 
         function updateTimerDisplay() {
-            document.getElementById('timerText').textContent = timeLeft;
-            const percentage = (timeLeft / 60) * 100;
-            document.getElementById('timerProgress').style.width = percentage + '%';
+            const timerText = document.getElementById('timerText');
+            const timerLabel = document.getElementById('timerLabel');
+            const timerProgress = document.getElementById('timerProgress');
             
-            if (timeLeft <= 10) {
-                document.getElementById('timerText').style.color = '#dc3545';
-                document.getElementById('timerProgress').style.background = 'linear-gradient(90deg, #f093fb 0%, #f5576c 100%)';
+            timerText.textContent = timeLeft;
+            
+            if (isReadingPhase) {
+                // Reading phase
+                timerLabel.textContent = 'Կարդալու ժամանակ';
+                timerLabel.style.color = '#666';
+                const percentage = (timeLeft / READING_TIME) * 100;
+                timerProgress.style.width = percentage + '%';
+                timerText.style.color = '#667eea';
+                timerProgress.style.background = 'linear-gradient(90deg, #667eea 0%, #764ba2 100%)';
             } else {
-                document.getElementById('timerText').style.color = '#667eea';
-                document.getElementById('timerProgress').style.background = 'linear-gradient(90deg, #667eea 0%, #764ba2 100%)';
+                // Answer phase
+                timerLabel.textContent = 'Պատասխանելու ժամանակ';
+                timerLabel.style.color = '#666';
+                const percentage = (timeLeft / ANSWER_TIME) * 100;
+                timerProgress.style.width = percentage + '%';
+                
+                if (timeLeft <= 10) {
+                    timerText.style.color = '#dc3545';
+                    timerLabel.style.color = '#dc3545';
+                    timerProgress.style.background = 'linear-gradient(90deg, #f093fb 0%, #f5576c 100%)';
+                } else {
+                    timerText.style.color = '#667eea';
+                    timerProgress.style.background = 'linear-gradient(90deg, #667eea 0%, #764ba2 100%)';
+                }
             }
         }
 
@@ -473,6 +518,37 @@
                         answer: answer,
                         question_id: currentQuestion.id,
                         time_spent: timeSpent
+                    })
+                });
+                
+                const result = await response.json();
+                displayResult(result);
+                
+            } catch (error) {
+                console.error('Error checking answer:', error);
+                alert('Սխալ՝ պատասխանը ստուգելիս');
+            }
+        }
+
+        async function autoSubmitAnswer() {
+            // Auto-submit when timer expires
+            const answer = document.getElementById('answerInput').value.trim();
+            const timeSpent = (Date.now() - questionStartTime) / 1000;
+            
+            document.getElementById('answerInput').disabled = true;
+            document.getElementById('submitBtn').classList.add('hidden');
+            
+            try {
+                const response = await fetch('/check_answer', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        answer: answer, // Will be empty if user didn't answer
+                        question_id: currentQuestion.id,
+                        time_spent: timeSpent,
+                        timer_expired: true // Flag to indicate timer expired
                     })
                 });
                 

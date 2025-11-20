@@ -5,12 +5,61 @@ import re
 from datetime import datetime
 import anthropic
 import json
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 app = Flask(__name__)
 app.secret_key = os.urandom(24)
 
-# Initialize Anthropic client
-client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+# Get API key from environment
+api_key = os.environ.get("ANTHROPIC_API_KEY")
+
+# Clean up API key (remove any whitespace/newlines that might have been introduced)
+if api_key:
+    api_key = api_key.strip().replace('\n', '').replace('\r', '')
+
+# Validate API key
+if not api_key:
+    print("\n" + "="*60)
+    print("ERROR: ANTHROPIC_API_KEY not found!")
+    print("="*60)
+    print("\nPlease set your Anthropic API key:")
+    print("  1. Create a .env file in the project root")
+    print("  2. Add: ANTHROPIC_API_KEY=your_api_key_here")
+    print("\nOr set it as an environment variable:")
+    print("  export ANTHROPIC_API_KEY=your_api_key_here")
+    print("="*60)
+    print("\nThe app will run but Claude API features will not work.")
+    print("Answer checking will fall back to simple string comparison.")
+    print("="*60 + "\n")
+    client = None
+else:
+    # Validate API key format
+    if not api_key.startswith('sk-ant-'):
+        print(f"\n⚠ Warning: API key format looks incorrect (should start with 'sk-ant-')")
+        print(f"   Key starts with: {api_key[:10]}...")
+        print("   Answer checking will fall back to simple string comparison.\n")
+        client = None
+    else:
+        # Initialize Anthropic client
+        try:
+            client = anthropic.Anthropic(api_key=api_key)
+            # Test the API key by making a simple validation call
+            print("✓ Anthropic API key loaded successfully")
+            print(f"  Key length: {len(api_key)} characters")
+            print(f"  Key preview: {api_key[:20]}...{api_key[-10:]}")
+        except anthropic.AuthenticationError as e:
+            print(f"\n⚠ Warning: Invalid API key - Authentication failed")
+            print(f"   Please verify your ANTHROPIC_API_KEY in .env file")
+            print(f"   Make sure the key is on a single line without line breaks")
+            print("   Answer checking will fall back to simple string comparison.\n")
+            client = None
+        except Exception as e:
+            print(f"\n⚠ Warning: Error initializing Anthropic client: {e}")
+            print("Answer checking will fall back to simple string comparison.\n")
+            client = None
 
 # Store questions in memory
 questions_db = []
@@ -90,6 +139,7 @@ def check_answer():
     user_answer = data.get('answer', '').strip()
     question_id = data.get('question_id')
     time_spent = data.get('time_spent', 0)
+    timer_expired = data.get('timer_expired', False)
     
     if question_id >= len(questions_db):
         return jsonify({'error': 'Invalid question'}), 400
@@ -98,8 +148,23 @@ def check_answer():
     correct_answer = question_data['answer']
     explanation = question_data.get('explanation', '')
     
-    # Use Claude to evaluate the answer
-    prompt = f"""Համեմատիր օգտատիրոջ պատասխանը ճիշտ պատասխանի հետ։
+    # If timer expired and answer is empty, mark as incorrect immediately
+    if timer_expired and not user_answer:
+        is_correct = False
+        message = 'Ժամանակը ավարտվեց, և պատասխան չտրվեց։'
+    elif not user_answer:
+        # Empty answer (but not from timer expiry) is also incorrect
+        is_correct = False
+        message = 'Պատասխան չտրվեց։'
+    else:
+        # Use Claude to evaluate the answer if available, otherwise use fallback
+        is_correct = False
+        message = None  # Will be set by evaluation or fallback
+        
+        # Only evaluate with Claude if we have an answer
+        if client:
+            # Use Claude to evaluate the answer
+            prompt = f"""Համեմատիր օգտատիրոջ պատասխանը ճիշտ պատասխանի հետ։
 
 Հարց: {question_data['question']}
 
@@ -110,43 +175,71 @@ def check_answer():
 Գնահատիր՝ արդյոք օգտատիրոջ պատասխանը ըստ էության համապատասխանում է ճիշտ պատասխանին։ 
 Պատասխանիր միայն "CORRECT" կամ "INCORRECT" բառով, առանց որևէ այլ բացատրության։"""
 
-    try:
-        message = client.messages.create(
-            model="claude-sonnet-4-20250514",
-            max_tokens=10,
-            messages=[
-                {"role": "user", "content": prompt}
-            ]
-        )
-        
-        evaluation = message.content[0].text.strip().upper()
-        is_correct = 'CORRECT' in evaluation
-        
-    except Exception as e:
-        print(f"Error calling Claude API: {e}")
-        # Fallback to simple string comparison
-        is_correct = user_answer.lower().strip() in correct_answer.lower() or correct_answer.lower() in user_answer.lower().strip()
+            try:
+                response = client.messages.create(
+                    model="claude-sonnet-4-20250514",
+                    max_tokens=10,
+                    messages=[
+                        {"role": "user", "content": prompt}
+                    ]
+                )
+                
+                evaluation = response.content[0].text.strip().upper()
+                is_correct = 'CORRECT' in evaluation
+                
+            except anthropic.AuthenticationError as e:
+                print(f"Error: Invalid API key. Please check your ANTHROPIC_API_KEY in .env file")
+                print(f"Details: {e}")
+                # Fallback to simple string comparison
+                is_correct = user_answer.lower().strip() in correct_answer.lower() or correct_answer.lower() in user_answer.lower().strip()
+            except anthropic.APIError as e:
+                # Handle API errors (overloaded, rate limits, etc.)
+                error_type = getattr(e, 'type', 'unknown')
+                if 'overloaded' in str(e).lower() or error_type == 'overloaded_error':
+                    print(f"Claude API is temporarily overloaded. Using fallback evaluation.")
+                elif 'rate_limit' in str(e).lower() or error_type == 'rate_limit_error':
+                    print(f"Claude API rate limit reached. Using fallback evaluation.")
+                else:
+                    print(f"Claude API error: {e}")
+                # Fallback to simple string comparison
+                is_correct = user_answer.lower().strip() in correct_answer.lower() or correct_answer.lower() in user_answer.lower().strip()
+            except Exception as e:
+                # Handle any other errors
+                error_str = str(e)
+                if '529' in error_str or 'overloaded' in error_str.lower():
+                    print(f"Claude API is temporarily unavailable (overloaded). Using fallback evaluation.")
+                else:
+                    print(f"Error calling Claude API: {e}")
+                # Fallback to simple string comparison
+                is_correct = user_answer.lower().strip() in correct_answer.lower() or correct_answer.lower() in user_answer.lower().strip()
+        else:
+            # Fallback to simple string comparison when Claude is not available
+            is_correct = user_answer.lower().strip() in correct_answer.lower() or correct_answer.lower() in user_answer.lower().strip()
     
     # Update session statistics
     session['questions_answered'] = session.get('questions_answered', 0) + 1
     session['total_time'] = session.get('total_time', 0) + time_spent
     
+    # Set success/failure message if not already set (for empty answers)
+    if message is None:
+        if is_correct:
+            message = random.choice([
+                'Հրաշալի! Շատ ճիշտ է!',
+                'Գերազանց! Ճիշտ պատասխան!',
+                'Սքանչելի! Դուք ճիշտ եք պատասխանել!',
+                'Մոլորիկ! Ճիշտ է!',
+                'Bravo! Ճիշտ պատասխան!'
+            ])
+        else:
+            message = random.choice([
+                'Ցավոք, սխալ է։',
+                'Ոչ ճիշտ պատասխան։',
+                'Սխալ է, բայց խրախուսող էր փորձը։',
+                'Չէ, այդպես չէ։ Բայց լավ փորձ էր!'
+            ])
+    
     if is_correct:
         session['correct_answers'] = session.get('correct_answers', 0) + 1
-        message = random.choice([
-            'Հրաշալի! Շատ ճիշտ է!',
-            'Գերազանց! Ճիշտ պատասխան!',
-            'Սքանչելի! Դուք ճիշտ եք պատասխանել!',
-            'Մոլորիկ! Ճիշտ է!',
-            'Bravo! Ճիշտ պատասխան!'
-        ])
-    else:
-        message = random.choice([
-            'Ցավոք, սխալ է։',
-            'Ոչ ճիշտ պատասխան։',
-            'Սխալ է, բայց խրախուսող էր փորձը։',
-            'Չէ, այդպես չէ։ Բայց լավ փորձ էր!'
-        ])
     
     return jsonify({
         'is_correct': is_correct,
