@@ -63,7 +63,8 @@ class AnthropicProvider(LLMProvider):
                 messages=[{"role": "user", "content": prompt}]
             )
             evaluation = response.content[0].text.strip().upper()
-            is_correct = 'CORRECT' in evaluation
+            # Check for INCORRECT first to avoid matching it as CORRECT
+            is_correct = 'INCORRECT' not in evaluation and 'CORRECT' in evaluation
             return is_correct, None
         except anthropic.AuthenticationError as e:
             return False, f"Authentication error: {e}"
@@ -118,7 +119,8 @@ class OpenAIProvider(LLMProvider):
                 messages=[{"role": "user", "content": prompt}]
             )
             evaluation = response.choices[0].message.content.strip().upper()
-            is_correct = 'CORRECT' in evaluation
+            # Check for INCORRECT first to avoid matching it as CORRECT
+            is_correct = 'INCORRECT' not in evaluation and 'CORRECT' in evaluation
             return is_correct, None
         except openai.AuthenticationError as e:
             return False, f"Authentication error: {e}"
@@ -166,7 +168,8 @@ class GeminiProvider(LLMProvider):
         try:
             response = self.client.generate_content(prompt)
             evaluation = response.text.strip().upper()
-            is_correct = 'CORRECT' in evaluation
+            # Check for INCORRECT first to avoid matching it as CORRECT
+            is_correct = 'INCORRECT' not in evaluation and 'CORRECT' in evaluation
             return is_correct, None
         except Exception as e:
             error_str = str(e)
@@ -219,7 +222,8 @@ class GrokProvider(LLMProvider):
                 messages=[{"role": "user", "content": prompt}]
             )
             evaluation = response.choices[0].message.content.strip().upper()
-            is_correct = 'CORRECT' in evaluation
+            # Check for INCORRECT first to avoid matching it as CORRECT
+            is_correct = 'INCORRECT' not in evaluation and 'CORRECT' in evaluation
             return is_correct, None
         except openai.AuthenticationError as e:
             return False, f"Authentication error: {e}"
