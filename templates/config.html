@@ -154,6 +154,18 @@
             box-shadow: 0 10px 20px rgba(102, 126, 234, 0.4);
         }
 
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+
+        .btn:disabled:hover {
+            transform: none;
+            box-shadow: none;
+        }
+
         .btn-secondary {
             background: #e0e0e0;
             color: #333;
@@ -282,12 +294,15 @@
                 </div>
             </div>
 
-            <button type="submit" class="btn">💾 Պահպանել Կարգավորումները</button>
+            <button type="submit" class="btn" id="saveBtn" disabled>💾 Պահպանել Կարգավորումները</button>
             <button type="button" class="btn btn-secondary" onclick="window.location.href='/'">← Վերադառնալ Գլխավոր Էջ</button>
         </form>
     </div>
 
     <script>
+        // Track initial form state
+        let initialFormState = null;
+
         // Load current configuration
         async function loadConfig() {
             try {
@@ -308,7 +323,10 @@
                 }
                 
                 updateApiKeyHelp();
-                loadSources(config.selected_sources || []);
+                await loadSources(config.selected_sources || []);
+                
+                // Save initial state after loading everything
+                saveInitialState();
             } catch (error) {
                 console.error('Error loading config:', error);
                 showStatus('Սխալ՝ կարգավորումները բեռնելիս', 'error');
@@ -338,6 +356,13 @@
                     `;
                     sourcesList.appendChild(option);
                 });
+                
+                // Add change listeners to source checkboxes
+                setTimeout(() => {
+                    document.querySelectorAll('#sourcesList input[type="checkbox"]').forEach(checkbox => {
+                        checkbox.addEventListener('change', checkForChanges);
+                    });
+                }, 100);
             } catch (error) {
                 console.error('Error loading sources:', error);
                 document.getElementById('sourcesList').innerHTML = '<div style="text-align: center; padding: 20px; color: #dc3545;">Սխալ՝ աղբյուրները բեռնելիս</div>';
@@ -365,6 +390,72 @@
             } else {
                 modelGroup.classList.add('hidden');
             }
+        }
+
+        // Save initial form state
+        function saveInitialState() {
+            const formData = new FormData(document.getElementById('configForm'));
+            const selectedSources = Array.from(document.querySelectorAll('#sourcesList input[type="checkbox"]:checked'))
+                .map(cb => cb.value);
+            
+            initialFormState = {
+                llm_provider: formData.get('llm_provider'),
+                llm_api_key: formData.get('llm_api_key'),
+                llm_model: formData.get('llm_model') || '',
+                question_mode: formData.get('question_mode'),
+                selected_sources: selectedSources.sort(),
+                reading_time: formData.get('reading_time'),
+                answer_time: formData.get('answer_time')
+            };
+            
+            // Disable save button initially
+            document.getElementById('saveBtn').disabled = true;
+        }
+
+        // Get current form state
+        function getCurrentFormState() {
+            const formData = new FormData(document.getElementById('configForm'));
+            const selectedSources = Array.from(document.querySelectorAll('#sourcesList input[type="checkbox"]:checked'))
+                .map(cb => cb.value);
+            
+            return {
+                llm_provider: formData.get('llm_provider'),
+                llm_api_key: formData.get('llm_api_key'),
+                llm_model: formData.get('llm_model') || '',
+                question_mode: formData.get('question_mode'),
+                selected_sources: selectedSources.sort(),
+                reading_time: formData.get('reading_time'),
+                answer_time: formData.get('answer_time')
+            };
+        }
+
+        // Check if form has changes
+        function hasChanges() {
+            if (!initialFormState) return false;
+            
+            const currentState = getCurrentFormState();
+            
+            // Compare all fields
+            if (currentState.llm_provider !== initialFormState.llm_provider) return true;
+            if (currentState.llm_api_key !== initialFormState.llm_api_key) return true;
+            if (currentState.llm_model !== initialFormState.llm_model) return true;
+            if (currentState.question_mode !== initialFormState.question_mode) return true;
+            if (currentState.reading_time !== initialFormState.reading_time) return true;
+            if (currentState.answer_time !== initialFormState.answer_time) return true;
+            
+            // Compare selected sources arrays
+            if (currentState.selected_sources.length !== initialFormState.selected_sources.length) return true;
+            for (let i = 0; i < currentState.selected_sources.length; i++) {
+                if (currentState.selected_sources[i] !== initialFormState.selected_sources[i]) return true;
+            }
+            
+            return false;
+        }
+
+        // Check for changes and enable/disable save button
+        function checkForChanges() {
+            const saveBtn = document.getElementById('saveBtn');
+            saveBtn.disabled = !hasChanges();
         }
 
         // Show status message
@@ -408,6 +499,8 @@
                 
                 if (response.ok) {
                     showStatus('✅ Կարգավորումները հաջողությամբ պահպանվեցին', 'success');
+                    // Update initial state and disable button
+                    saveInitialState();
                 } else {
                     showStatus('❌ Սխալ՝ կարգավորումները պահպանելիս', 'error');
                 }
@@ -418,7 +511,18 @@
         });
 
         // Update help text when provider changes
-        document.getElementById('llmProvider').addEventListener('change', updateApiKeyHelp);
+        document.getElementById('llmProvider').addEventListener('change', () => {
+            updateApiKeyHelp();
+            checkForChanges();
+        });
+
+        // Add change listeners to all form inputs
+        document.getElementById('llmApiKey').addEventListener('input', checkForChanges);
+        document.getElementById('llmModel').addEventListener('input', checkForChanges);
+        document.getElementById('readingTime').addEventListener('input', checkForChanges);
+        document.getElementById('answerTime').addEventListener('input', checkForChanges);
+        document.getElementById('modeRandom').addEventListener('change', checkForChanges);
+        document.getElementById('modeRegular').addEventListener('change', checkForChanges);
 
         // Load configuration on page load
         loadConfig();
